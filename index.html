@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>آیپی من</title>
+<style>
+  :root {
+    --bg: #f3f5f8;
+    --card: #ffffff;
+    --fg: #14202e;
+    --muted: #5f6f82;
+    --line: #e2e7ee;
+    --accent: #1565c0;
+    --ok-bg: #e4f5ea;   --ok-fg: #14642d;
+    --warn-bg: #fff2d6; --warn-fg: #7a4b00;
+    --bad-bg: #fde4e2;  --bad-fg: #9c1c14;
+    --idle-bg: #e9edf2; --idle-fg: #46566a;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e141b; --card: #171f29; --fg: #e8eef5; --muted: #93a3b6; --line: #263140;
+      --accent: #6aa9ff;
+      --ok-bg: #12301d;   --ok-fg: #7be0a0;
+      --warn-bg: #3a2c0c; --warn-fg: #f5c566;
+      --bad-bg: #3d1713;  --bad-fg: #ff9a92;
+      --idle-bg: #202a36; --idle-fg: #a9b8ca;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Tahoma, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  main { max-width: 520px; margin: 0 auto; display: grid; gap: 14px; }
+  h1 { font-size: 18px; margin: 4px 0 0; font-weight: 700; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .ip-label { color: var(--muted); font-size: 13px; }
+  .ip-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .ip { font: 600 26px/1.3 ui-monospace, Menlo, Consolas, monospace; direction: ltr; overflow-wrap: anywhere; }
+  button {
+    font: inherit; border: 1px solid var(--line); background: transparent; color: var(--accent);
+    border-radius: 10px; padding: 8px 14px; cursor: pointer;
+  }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .6; cursor: default; }
+  .verdict { border-radius: 12px; padding: 14px 16px; background: var(--idle-bg); color: var(--idle-fg); }
+  .verdict.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .verdict.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .verdict.bad { background: var(--bad-bg); color: var(--bad-fg); }
+  .verdict strong { display: block; font-size: 16px; margin-bottom: 2px; }
+  .verdict ul { margin: 6px 0 0; padding-inline-start: 20px; }
+  .verdict small { display: block; margin-top: 8px; opacity: .85; }
+  dl { margin: 0; display: grid; }
+  .r { display: grid; grid-template-columns: 7.5em 1fr; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .r:last-child { border-bottom: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; direction: ltr; text-align: left; overflow-wrap: anywhere; }
+  .src { color: var(--muted); font-size: 12px; text-align: center; }
+  @media (prefers-reduced-motion: no-preference) { .verdict { transition: background .2s; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>آیپی من</h1>
+
+  <section class="card">
+    <div class="ip-label">آیپی عمومی</div>
+    <div class="ip-row">
+      <div class="ip" id="ip">...</div>
+      <button id="copy" type="button" hidden>کپی</button>
+    </div>
+  </section>
+
+  <section class="verdict" id="verdict" aria-live="polite">
+    <strong>در حال بررسی...</strong>
+  </section>
+
+  <section class="card">
+    <dl id="details"></dl>
+  </section>
+
+  <button class="primary" id="refresh" type="button">بررسی دوباره</button>
+  <div class="src" id="src"></div>
+</main>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+
+  function getJson(url, ms) {
+    var ctrl = new AbortController();
+    var t = setTimeout(function () { ctrl.abort(); }, ms || 8000);
+    return fetch(url, { signal: ctrl.signal, cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .finally(function () { clearTimeout(t); });
+  }
+
+  // Provider 1: has VPN / proxy / Tor / datacenter / abuse flags
+  function ipapiIs() {
+    return getJson("https://api.ipapi.is/").then(function (d) {
+      if (!d || !d.ip) throw new Error("bad response");
+      var loc = d.location || {}, asn = d.asn || {}, co = d.company || {};
+      return {
+        ip: d.ip, country: loc.country, cc: loc.country_code, region: loc.state, city: loc.city,
+        zip: loc.zip, lat: loc.latitude, lon: loc.longitude, tz: loc.timezone,
+        isp: co.name || asn.org, asn: asn.asn ? "AS" + asn.asn : null, mobile: d.is_mobile,
+        sec: { vpn: d.is_vpn, proxy: d.is_proxy, tor: d.is_tor, datacenter: d.is_datacenter,
+               abuser: d.is_abuser, crawler: d.is_crawler },
+        source: "ipapi.is"
+      };
+    });
+  }
+
+  // Provider 2: proxy / hosting flags (plain http, may be blocked on https pages)
+  function ipApiCom() {
+    var f = "status,country,countryCode,regionName,city,zip,lat,lon,timezone,isp,org,as,reverse,mobile,proxy,hosting,query";
+    return getJson("http://ip-api.com/json/?fields=" + f).then(function (d) {
+      if (!d || d.status !== "success") throw new Error("bad response");
+      return {
+        ip: d.query, country: d.country, cc: d.countryCode, region: d.regionName, city: d.city,
+        zip: d.zip, lat: d.lat, lon: d.lon, tz: d.timezone, isp: d.isp || d.org, asn: d.as,
+        rdns: d.reverse, mobile: d.mobile,
+        sec: { proxy: d.proxy, datacenter: d.hosting },
+        source: "ip-api.com"
+      };
+    });
+  }
+
+  // Provider 3: location only, no security data
+  function ipwho() {
+    return getJson("https://ipwho.is/").then(function (d) {
+      if (!d || !d.success) throw new Error("bad response");
+      var c = d.connection || {};
+      return {
+        ip: d.ip, country: d.country, cc: d.country_code, region: d.region, city: d.city,
+        zip: d.postal, lat: d.latitude, lon: d.longitude, tz: (d.timezone || {}).id,
+        isp: c.isp || c.org, asn: c.asn ? "AS" + c.asn : null,
+        sec: null, source: "ipwho.is"
+      };
+    });
+  }
+
+  function lookup() {
+    var chain = [ipapiIs, ipApiCom, ipwho];
+    var i = 0;
+    function next() {
+      if (i >= chain.length) return Promise.reject(new Error("all failed"));
+      return chain[i++]().catch(next);
+    }
+    return next();
+  }
+
+  function flag(cc) {
+    if (!cc || cc.length !== 2) return "";
+    return String.fromCodePoint.apply(null, cc.toUpperCase().split("").map(function (c) { return 127397 + c.charCodeAt(0); })) + " ";
+  }
+
+  function setRows(d) {
+    var rows = [
+      ["کشور", d.country ? flag(d.cc) + d.country + (d.cc ? " (" + d.cc + ")" : "") : null],
+      ["استان", d.region],
+      ["شهر", d.city],
+      ["کد پستی", d.zip],
+      ["مختصات", d.lat != null && d.lon != null ? d.lat + ", " + d.lon : null],
+      ["منطقه زمانی", d.tz],
+      ["ISP / سازمان", d.isp],
+      ["AS", d.asn],
+      ["Reverse DNS", d.rdns],
+      ["شبکه موبایل", d.mobile === true ? "بله" : d.mobile === false ? "خیر" : null]
+    ];
+    var dl = $("details");
+    dl.textContent = "";
+    rows.forEach(function (r) {
+      if (r[1] === null || r[1] === undefined || r[1] === "") return;
+      var wrap = document.createElement("div");
+      wrap.className = "r";
+      var dt = document.createElement("dt");
+      dt.textContent = r[0];
+      var dd = document.createElement("dd");
+      dd.textContent = r[1];
+      wrap.appendChild(dt);
+      wrap.appendChild(dd);
+      dl.appendChild(wrap);
+    });
+  }
+
+  var LABELS = {
+    tor: ["خروجی Tor", "bad"],
+    proxy: ["پروکسی", "bad"],
+    abuser: ["سابقه سوءاستفاده یا اسپم", "bad"],
+    vpn: ["VPN", "warn"],
+    datacenter: ["سرور هاستینگ / دیتاسنتر (VPN، VPS یا ربات)", "warn"],
+    crawler: ["ربات / کراولر", "warn"]
+  };
+
+  function setVerdict(sec) {
+    var box = $("verdict");
+    box.textContent = "";
+    var title = document.createElement("strong");
+    box.appendChild(title);
+
+    if (!sec) {
+      box.className = "verdict";
+      title.textContent = "بررسی امنیتی در دسترس نیست";
+      return;
+    }
+
+    var hits = Object.keys(LABELS).filter(function (k) { return sec[k] === true; });
+    if (!hits.length) {
+      box.className = "verdict ok";
+      title.textContent = "مشکوک نیست";
+      var s = document.createElement("small");
+      s.textContent = "پروکسی، VPN یا سرور هاستینگ شناسایی نشد. این تشخیص صددرصد نیست.";
+      box.appendChild(s);
+      return;
+    }
+
+    var severe = hits.some(function (k) { return LABELS[k][1] === "bad"; });
+    box.className = "verdict " + (severe ? "bad" : "warn");
+    title.textContent = "آیپی مشکوک است";
+    var ul = document.createElement("ul");
+    hits.forEach(function (k) {
+      var li = document.createElement("li");
+      li.textContent = LABELS[k][0];
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+  }
+
+  function run() {
+    var btn = $("refresh");
+    btn.disabled = true;
+    $("ip").textContent = "...";
+    $("copy").hidden = true;
+    $("details").textContent = "";
+    $("src").textContent = "";
+    var v = $("verdict");
+    v.className = "verdict";
+    v.textContent = "";
+    var st = document.createElement("strong");
+    st.textContent = "در حال بررسی...";
+    v.appendChild(st);
+
+    lookup().then(function (d) {
+      $("ip").textContent = d.ip;
+      $("copy").hidden = false;
+      setRows(d);
+      setVerdict(d.sec);
+      $("src").textContent = "منبع: " + d.source;
+    }).catch(function () {
+      $("ip").textContent = "نامشخص";
+      var box = $("verdict");
+      box.className = "verdict bad";
+      box.textContent = "";
+      var t = document.createElement("strong");
+      t.textContent = "اتصال به اینترنت برقرار نیست";
+      box.appendChild(t);
+      var s = document.createElement("small");
+      s.textContent = "اینترنت رو بررسی کن و دوباره امتحان کن.";
+      box.appendChild(s);
+    }).finally(function () {
+      btn.disabled = false;
+    });
+  }
+
+  $("copy").addEventListener("click", function () {
+    var text = $("ip").textContent;
+    var btn = $("copy");
+    function done() {
+      btn.textContent = "کپی شد";
+      setTimeout(function () { btn.textContent = "کپی"; }, 1500);
+    }
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else {
+      fallback();
+    }
+  });
+
+  $("refresh").addEventListener("click", run);
+  run();
+})();
+</script>
+</body>
+</html>
